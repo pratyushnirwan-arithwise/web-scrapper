@@ -1,10 +1,11 @@
 import re
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import requests
 
 from .config import HEADERS, PDF_BASE_URL, PDF_DIR, TIMEOUT
+from .parsing import clean, meta_values, soup
 
 
 def safe_filename(value):
@@ -74,6 +75,23 @@ def pdf_candidates(record):
     return list(dict.fromkeys(candidates))
 
 
+def html_pdf_candidates(html, base_url):
+    page = soup(html)
+    if not page:
+        return []
+
+    candidates = [urljoin(base_url, value) for value in meta_values(page, "citation_pdf_url")]
+    for link in page.find_all("a", href=True):
+        href = link["href"]
+        label = (clean(link.get_text(" ")) or "").lower()
+        classes = " ".join(link.get("class") or []).lower()
+        href_lower = href.lower()
+        if ".pdf" in href_lower or "download pdf" in label or label == "pdf" or "pdf" in classes:
+            candidates.append(urljoin(base_url, href))
+
+    return list(dict.fromkeys(candidates))
+
+
 def output_path(record, source_key):
     name = record.get("doi") or record.get("presentation_id") or record.get("title") or record.get("_id")
     return Path(PDF_DIR) / source_key / f"{safe_filename(name)}.pdf"
@@ -103,13 +121,31 @@ def download_record_pdf(record, source_key):
     path.parent.mkdir(parents=True, exist_ok=True)
 
     errors = []
+    seen = set()
     headers = {**HEADERS, "Accept": "application/pdf,*/*"}
-    for url in candidates:
+    index = 0
+    while index < len(candidates):
+        url = candidates[index]
+        index += 1
+        if url in seen:
+            continue
+        seen.add(url)
         try:
             response = requests.get(url, headers=headers, timeout=TIMEOUT, stream=True, allow_redirects=True)
             content_type = response.headers.get("content-type", "")
             first_chunk = next(response.iter_content(chunk_size=8192), b"")
             if response.status_code != 200 or b"%PDF" not in first_chunk[:1024] and "application/pdf" not in content_type:
+                if "html" in content_type.lower() or first_chunk.lstrip().lower().startswith((b"<!doctype", b"<html")):
+                    html_bytes = first_chunk
+                    for chunk in response.iter_content(chunk_size=65536):
+                        html_bytes += chunk
+                        if len(html_bytes) > 1024 * 1024:
+                            break
+                    html = html_bytes.decode(response.encoding or "utf-8", errors="ignore")
+                    for candidate in html_pdf_candidates(html, response.url):
+                        if candidate not in seen and candidate not in candidates:
+                            candidates.append(candidate)
+                    record["pdf_candidates"] = candidates
                 errors.append(f"{url} -> {response.status_code} {content_type}".strip())
                 continue
 

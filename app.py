@@ -166,8 +166,6 @@ def home():
               <input id="limit" type="number" min="1" max="50" value="2" />
             </label>
             <button id="runSelected">Run Selected</button>
-            <button id="runEnabled" class="secondary">Run Enabled</button>
-            <button id="refresh" class="secondary">Refresh Records</button>
           </div>
           <div id="status" class="status">Ready. PDFs are served from /ws/pdfs.</div>
           <div class="table-wrap">
@@ -266,8 +264,6 @@ def home():
           }
 
           document.getElementById('runSelected').onclick = () => runScraper(sourceEl.value);
-          document.getElementById('runEnabled').onclick = () => runScraper('');
-          document.getElementById('refresh').onclick = loadRecords;
           sourceEl.onchange = loadRecords;
           loadRecords();
         </script>
